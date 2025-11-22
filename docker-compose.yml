@@ -1,0 +1,52 @@
+# SnoreSense Development Environment
+# docker-compose up to start database + backend
+
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: snoresense-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: snoresense
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: snoresense
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U snoresense']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Backend API
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: snoresense-api
+    restart: unless-stopped
+    ports:
+      - '3000:3000'
+    environment:
+      DATABASE_URL: postgresql://snoresense:password@postgres:5432/snoresense?schema=public
+      JWT_SECRET: dev-jwt-secret-change-in-production-min-32-characters
+      REFRESH_TOKEN_SECRET: dev-refresh-secret-change-in-production-min-32-characters
+      JWT_EXPIRES_IN: 1h
+      REFRESH_TOKEN_EXPIRES_IN: 7d
+      TRIAL_DURATION_DAYS: 30
+      PORT: 3000
+      NODE_ENV: production
+      CORS_ORIGIN: '*'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: sh -c "npx prisma migrate deploy && npx prisma db seed && node dist/main"
+
+volumes:
+  postgres_data:
+    driver: local

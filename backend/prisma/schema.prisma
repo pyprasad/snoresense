@@ -1,0 +1,334 @@
+// SnoreSense Database Schema
+// This schema defines all the data models for the sleep wellness platform
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User account and authentication
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  passwordHash String
+  fullName  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Trial and subscription management
+  trialStartDate    DateTime?
+  trialEndDate      DateTime?
+  subscriptionStatus SubscriptionStatus @default(FREE_TRIAL)
+  subscriptionExpiresAt DateTime?
+  subscriptionPlan  SubscriptionPlan?
+
+  // Relationships
+  sleepSessions   SleepSession[]
+  exerciseProgress ExerciseProgress[]
+  refreshTokens   RefreshToken[]
+
+  @@index([email])
+  @@map("users")
+}
+
+// Refresh tokens for JWT authentication
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([token])
+  @@map("refresh_tokens")
+}
+
+// Sleep monitoring session
+model SleepSession {
+  id          String        @id @default(uuid())
+  userId      String
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  startTime   DateTime
+  endTime     DateTime?
+  status      SessionStatus @default(RECORDING)
+
+  // Audio file reference
+  audioFileUrl String?
+  audioFileSize Int?      // In bytes
+  audioEncrypted Boolean   @default(false)
+
+  // High-level metrics
+  totalDuration  Int?      // Total session duration in seconds
+  snoreDuration  Int?      // Total snoring time in seconds
+  snoreScore     Float?    // 0-100 wellness score
+
+  // Analysis metadata
+  analyzedAt     DateTime?
+  analysisVersion String?   // Track which ML model version was used
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  // Relationships
+  snoreEvents    SnoreEvent[]
+  sleepStages    SleepStage[]
+  riskIndicators RiskIndicator[]
+  summary        SessionSummary?
+
+  @@index([userId])
+  @@index([startTime])
+  @@index([status])
+  @@map("sleep_sessions")
+}
+
+// Individual snore events detected during session
+model SnoreEvent {
+  id         String   @id @default(uuid())
+  sessionId  String
+  session    SleepSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  timestamp  DateTime      // Exact time of snore event
+  duration   Int           // Duration in seconds
+  intensity  Float         // 0-100 (decibel-like metric)
+  snoreType  SnoreType
+  confidence Float         // 0-1 (ML model confidence)
+
+  // Optional: Audio clip reference for this specific event
+  audioClipUrl String?
+
+  createdAt  DateTime @default(now())
+
+  @@index([sessionId])
+  @@index([timestamp])
+  @@index([snoreType])
+  @@map("snore_events")
+}
+
+// Sleep stage estimation for session
+model SleepStage {
+  id         String   @id @default(uuid())
+  sessionId  String
+  session    SleepSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  startTime  DateTime
+  endTime    DateTime
+  stage      SleepStageType
+  confidence Float    // 0-1 (ML model confidence)
+
+  createdAt  DateTime @default(now())
+
+  @@index([sessionId])
+  @@index([startTime])
+  @@map("sleep_stages")
+}
+
+// Non-diagnostic wellness risk indicators
+model RiskIndicator {
+  id           String   @id @default(uuid())
+  sessionId    String
+  session      SleepSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  indicatorType IndicatorType
+  severity     Severity
+  message      String        // User-friendly wellness message (non-diagnostic)
+
+  // Supporting data
+  metadata     Json?         // Additional context (e.g., event counts, durations)
+
+  detectedAt   DateTime  @default(now())
+
+  @@index([sessionId])
+  @@index([indicatorType])
+  @@map("risk_indicators")
+}
+
+// Session summary for quick retrieval
+model SessionSummary {
+  id         String   @id @default(uuid())
+  sessionId  String   @unique
+  session    SleepSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  // Quick stats
+  totalSnores        Int
+  nasalSnores        Int
+  throatSnores       Int
+  mouthBreathingSnores Int
+  congestionSnores   Int
+  gaspEvents         Int
+
+  // Sleep quality indicators
+  lightSleepMinutes  Int
+  deepSleepMinutes   Int
+  remSleepMinutes    Int
+  awakeMinutes       Int
+
+  // Wellness insights
+  overallQualityScore Float  // 0-100
+  improvementTips     Json   // Array of personalized tips
+
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([sessionId])
+  @@map("session_summaries")
+}
+
+// Exercise library
+model Exercise {
+  id          String   @id @default(uuid())
+  title       String
+  description String
+  category    ExerciseCategory
+
+  // Instructions
+  instructions Json     // Array of step-by-step instructions
+  duration    Int      // Estimated duration in seconds
+  difficulty  Difficulty
+
+  // Media
+  imageUrl    String?
+  videoUrl    String?
+
+  // Targeting
+  benefitsFor Json     // Array of snore types this helps with
+
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relationships
+  exerciseProgress ExerciseProgress[]
+  planExercises    PlanExercise[]
+
+  @@index([category])
+  @@index([isActive])
+  @@map("exercises")
+}
+
+// Exercise plans (e.g., 7-day beginner plan)
+model ExercisePlan {
+  id          String   @id @default(uuid())
+  name        String
+  description String
+  duration    Int      // Plan duration in days
+  difficulty  Difficulty
+
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relationships
+  exercises   PlanExercise[]
+
+  @@map("exercise_plans")
+}
+
+// Join table for plans and exercises (with day/order)
+model PlanExercise {
+  id         String   @id @default(uuid())
+  planId     String
+  plan       ExercisePlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  exerciseId String
+  exercise   Exercise @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+
+  day        Int      // Which day of the plan (1-N)
+  order      Int      // Order within that day
+
+  @@unique([planId, exerciseId, day])
+  @@index([planId])
+  @@map("plan_exercises")
+}
+
+// User exercise completion tracking
+model ExerciseProgress {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exerciseId  String
+  exercise    Exercise @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+
+  completedAt DateTime @default(now())
+
+  // Optional: Quality/feedback
+  rating      Int?     // 1-5 stars
+  notes       String?
+
+  @@index([userId])
+  @@index([exerciseId])
+  @@index([completedAt])
+  @@map("exercise_progress")
+}
+
+// Enums
+
+enum SubscriptionStatus {
+  FREE_TRIAL
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+enum SubscriptionPlan {
+  MONTHLY
+  ANNUAL
+}
+
+enum SessionStatus {
+  RECORDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum SnoreType {
+  NASAL
+  THROAT
+  MOUTH_BREATHING
+  CONGESTION
+  GASP
+  UNKNOWN
+}
+
+enum SleepStageType {
+  LIGHT
+  DEEP
+  REM
+  AWAKE
+}
+
+enum IndicatorType {
+  FREQUENT_GAPS          // Long quiet periods after snoring
+  GASPING_PATTERNS       // Multiple gasp-like events
+  FRAGMENTED_SLEEP       // Very disrupted sleep pattern
+  HEAVY_SNORING          // Consistent high-intensity snoring
+  POSITIONAL_SNORING     // Pattern suggests position-dependent
+}
+
+enum Severity {
+  LOW
+  MODERATE
+  HIGH
+}
+
+enum ExerciseCategory {
+  TONGUE_STRENGTHENING
+  SOFT_PALATE
+  JAW_POSTURE
+  BREATHING
+  NASAL
+  OVERALL_FITNESS
+}
+
+enum Difficulty {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+}
